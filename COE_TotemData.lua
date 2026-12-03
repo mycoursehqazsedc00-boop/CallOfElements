@@ -18,6 +18,7 @@
 -------------------------------------------------------------------]]
 COE["TotemData"] = {};
 COE["TotemCount"] = 0;
+COE["TotemBySpellID"] = {};
 
 
 --[[ ----------------------------------------------------------------
@@ -85,7 +86,7 @@ COE["SetCycle"] = { Earth = false, Fire = false, Water = false, Air = false };
 -------------------------------------------------------------------]]
 COE["NoTotem"] = { SpellName = "", Element = "", Texture = "Interface\\Icons\\INV_Misc_Idol_03.blp",
 	ToolPresent = false, Ranks = { SpellID = 0, Mana = 0, Duration = 0, Health = 0, Cooldown = 0 },
-	MaxRank = 1, isActive = false, CurDuration = 0, CurHealth = 0, CurCooldown = 0 };
+	MaxRank = 1, isActive = false, CurDuration = 0, CurHealth = 0, CurCooldown = 0, TimerStart = 0, CooldownStart = 0 };
 
 
 --[[ ----------------------------------------------------------------
@@ -93,10 +94,17 @@ COE["NoTotem"] = { SpellName = "", Element = "", Texture = "Interface\\Icons\\IN
 	
 	PURPOSE: Returns the totem class for a new totem
 -------------------------------------------------------------------]]
+local TOTEM_TOOL_ELEMENTS = {
+	[5175] = "Earth",
+	[5176] = "Fire",
+	[5177] = "Water",
+	[5178] = "Air",
+};
+
 function COE:CreateTotem()
 	return { SpellName = "", Element = "", Texture = "", 
-		ToolPresent = false, Ranks = {}, MaxRank = 0, isActive = false,
-		CurDuration = 0, CurHealth = 0, CurCooldown = 0,
+		ToolPresent = false, ToolItemID = nil, Ranks = {}, MaxRank = 0, isActive = false,
+		CurDuration = 0, CurHealth = 0, CurCooldown = 0, TimerStart = 0, CooldownStart = 0,
 		isTrinket = false, TrinketSlot = nil };
 end
 
@@ -107,7 +115,7 @@ end
 	PURPOSE: Returns the class for a new totem rank
 -------------------------------------------------------------------]]
 function COE:CreateTotemRank()
-	return { SpellID = 0, Mana = 0, Duration = 0, Health = 0, Cooldown = 0 };
+	return { SpellID = 0, APISpellID = 0, Mana = 0, Duration = 0, Health = 0, Cooldown = 0 };
 end
 
 
@@ -159,6 +167,8 @@ end
 	PURPOSE: Scans the spellbook for available totems and
 		populates the COE.TotemData list
 -------------------------------------------------------------------]]
+local _spellInfoBuf = {};
+
 function COE:ScanTotems()
 
 	COE:DebugMessage( "Scanning Totems..." );
@@ -167,6 +177,7 @@ function COE:ScanTotems()
 	-- ------------------------------
 	COE.TotemData = {};
 	COE.TotemCount = 0;
+	COE.TotemBySpellID = {};
 	COE.TotemsAvailable.Earth = 0;
 	COE.TotemsAvailable.Fire = 0;
 	COE.TotemsAvailable.Water = 0;
@@ -211,7 +222,9 @@ function COE:ScanTotems()
 				end
 			end
 
-			COETotemTT:SetSpell( i, BOOKTYPE_SPELL );
+			local sbInfo = C_SpellBook.GetSpellBookItemInfo( i, Enum.SpellBookSpellBank.Player );
+			local apiSpellID = sbInfo and sbInfo.spellID or nil;
+			local spellInfo = apiSpellID and C_Spell.GetSpellInfo( apiSpellID, _spellInfoBuf ) or nil;
 
 			-- =======================================================================			
 			-- create new totem object if not found
@@ -222,49 +235,54 @@ function COE:ScanTotems()
 				-- set totem spell name
 				-- ---------------------
 				totem.SpellName = SpellName;
-			
-				-- get totem school from tooltip
-				-- ------------------------------
-				local text = COETotemTTTextLeft4;
-				if( text and text:GetText() ) then
-			
-					local _,_, element = string.find( text:GetText(), COESTR_TOTEMTOOLS );
-					if( element ) then
-					
-						-- if element starts with a |, the player does
-						-- not possess the needed totem for this spell
-						-- extract the color code before using the element
-						-- ------------------------------------------------
-						if( string.sub( element, 1, 1 ) == "|" ) then
-							element = string.sub( element, 11 );
+
+				-- detect element and tool itemID via C_Spell.GetSpellReagents
+				-- -----------------------------------------------------------
+				local element = nil;
+				if( apiSpellID ) then
+					local reagents = C_Spell.GetSpellReagents( apiSpellID );
+					if( reagents ) then
+						for _, r in ipairs( reagents ) do
+							if( TOTEM_TOOL_ELEMENTS[r.itemID] ) then
+								element = TOTEM_TOOL_ELEMENTS[r.itemID];
+								totem.ToolItemID = r.itemID;
+								break;
+							end
 						end
-						
-						-- get element from tool
-						-- ----------------------
-						element = COE:ElementFromTool( element );
-						
-						-- translate element to english
-						-- -----------------------------
-						element = COE:LocalizedElement( element );
-						
-						-- valid element?
-						-- ---------------
-						if( COE.TotemsAvailable[element] ~= nil ) then
-							totem.Element = element;
-							COE.TotemsAvailable[element] = COE.TotemsAvailable[element] + 1;
-						else
-							COE:Message( COESTR_INVALIDELEMENT .. SpellName );
-						end										
 					end
+				end
+
+				-- fallback to tooltip only if reagent lookup didn't identify element
+				-- -------------------------------------------------------------------
+				if( not element ) then
+					COETotemTT:SetSpell( i, BOOKTYPE_SPELL );
+					local text = COETotemTTTextLeft4;
+					if( text and text:GetText() ) then
+						local _,_, rawElem = string.find( text:GetText(), COESTR_TOTEMTOOLS );
+						if( rawElem ) then
+							if( string.sub( rawElem, 1, 1 ) == "|" ) then
+								rawElem = string.sub( rawElem, 11 );
+							end
+							rawElem = COE:ElementFromTool( rawElem );
+							element = COE:LocalizedElement( rawElem );
+						end
+					end
+				end
+
+				if( element and COE.TotemsAvailable[element] ~= nil ) then
+					totem.Element = element;
+					COE.TotemsAvailable[element] = COE.TotemsAvailable[element] + 1;
+				else
+					COE:Message( COESTR_INVALIDELEMENT .. SpellName );
 				end
 				
 				-- get totem texture
 				-- ------------------
-				totem.Texture = GetSpellTexture( i, BOOKTYPE_SPELL );
+				totem.Texture = (spellInfo and spellInfo.iconID) or GetSpellTexture( i, BOOKTYPE_SPELL );
 			
 				-- get tool presence
 				-- ------------------
-				totem.ToolPresent = COE:IsToolPresent( i );
+				totem.ToolPresent = COE:IsToolPresent( i, apiSpellID, totem.ToolItemID );
 			end
 
 			-- =======================================================================			
@@ -275,21 +293,20 @@ function COE:ScanTotems()
 			-- set totem spell id
 			-- -------------------
 			totemrank.SpellID = i;
-			
-			-- get totem mana cost from tooltip
-			-- ---------------------------------
-			text = COETotemTTTextLeft2;
-			if( text and text:GetText() ) then
-			
-				local _,_, mana = string.find( text:GetText(), COESTR_TOTEMMANA );
-				if( mana ) then
-					totemrank.Mana = tonumber( mana );
-				end
+			totemrank.APISpellID = apiSpellID or 0;
+			if( apiSpellID and apiSpellID > 0 ) then
+				COE.TotemBySpellID[apiSpellID] = { totem = totem, rank = rank };
 			end
 			
-			-- get totem duration and health
-			-- ------------------------------
-			totemrank.Duration, totemrank.Health, totemrank.Cooldown = COE:GetTotemDurationAndHealth( i );
+			-- get totem mana cost via C_Spell.GetSpellInfo
+			-- ---------------------------------------------
+			if( spellInfo and spellInfo.cost ) then
+				totemrank.Mana = spellInfo.cost;
+			end
+			
+			-- get totem duration, health, and cooldown via C_Spell
+			-- -----------------------------------------------------
+			totemrank.Duration, totemrank.Health, totemrank.Cooldown = COE:GetTotemDurationAndHealth( i, apiSpellID );
 			
 			-- store rank in totem
 			-- --------------------
@@ -399,13 +416,16 @@ end
 		totem duration then
 		Also the health and the cooldown of the totem are returned
 -------------------------------------------------------------------]]
-function COE:GetTotemDurationAndHealth( spellid )
+function COE:GetTotemDurationAndHealth( spellid, apiSpellID )
 
-	COETotemTTTextRight3:SetText( nil );
-	COETotemTT:SetSpell( spellid, BOOKTYPE_SPELL );
-	local text = COETotemTTTextLeft5:GetText();
+	local text = nil;
+	if( apiSpellID and apiSpellID > 0 ) then
+		text = C_Spell.GetSpellDescription( apiSpellID );
+	end
 	if( not text ) then
-		text = COETotemTTTextLeft4:GetText();
+		COETotemTTTextRight3:SetText( nil );
+		COETotemTT:SetSpell( spellid, BOOKTYPE_SPELL );
+		text = COETotemTTTextLeft5:GetText() or COETotemTTTextLeft4:GetText();
 	end
 	
 	if( not text ) then
@@ -473,23 +493,25 @@ function COE:GetTotemDurationAndHealth( spellid )
 	-- 		Cooldown	
 	-- ===============================================================	
 
-	text = COETotemTTTextRight3:GetText();
-	
-	if( not text ) then
-		cooldown = 0;
+	if( apiSpellID and apiSpellID > 0 ) then
+		local baseCdMs = GetSpellBaseCooldown( apiSpellID );
+		if( baseCdMs and baseCdMs > 0 ) then
+			cooldown = baseCdMs / 1000;
+		end
 	else
-		_,_,cooldown = string.find( text, COESTR_SECDURATION );
-		if( cooldown ) then
-			cooldown = tonumber( cooldown );
-		else
-			_,_,cooldown = string.find( text, COESTR_MINUTEDURATION_INT );
-			if( cooldown ) then
-				cooldown = tonumber( cooldown ) * 60;
+		local rightText = COETotemTTTextRight3:GetText();
+		if( rightText ) then
+			local _, _, cdSec = string.find( rightText, COESTR_SECDURATION );
+			if( cdSec ) then
+				cooldown = tonumber( cdSec ) or 0;
 			else
-				cooldown = 0;
+				local _, _, cdMin = string.find( rightText, COESTR_MINUTEDURATION_INT );
+				if( cdMin ) then
+					cooldown = (tonumber( cdMin ) or 0) * 60;
+				end
 			end
-		end			
-	end	
+		end
+	end
 
 	return duration, health, cooldown;
 
@@ -501,30 +523,25 @@ end
 	
 	PURPOSE: Checks if the player has the totem of the specified
 		element in his inventory
-		
-		This is done by testing the color of the "Tools:" section
-		in the totem tooltip
 -------------------------------------------------------------------]]
-function COE:IsToolPresent( spellid )
+function COE:IsToolPresent( spellid, apiSpellID, toolItemID )
 
-	-- get totem tooltip
-	-- ------------------
+	if( toolItemID ) then
+		return C_Item.GetItemCount( toolItemID ) > 0;
+	end
+	if( apiSpellID and apiSpellID > 0 ) then
+		local usable, noMana = C_Spell.IsSpellUsable( apiSpellID );
+		return usable or noMana or false;
+	end
+
+	-- fallback to tooltip
+	-- --------------------
 	COETotemTT:SetSpell( spellid, BOOKTYPE_SPELL );
-
-	-- test for presence of the totem tool
-	-- ------------------------------------
 	local text = COETotemTTTextLeft4;
 	if( text and text:GetText() ) then
-			
 		local _,_, element = string.find( text:GetText(), COESTR_TOTEMTOOLS );
-		if( element ) then
-					
-			-- if element doesn't start with a |, the player
-			-- possesses the needed totem for this spell
-			-- ------------------------------------------------
-			if( string.sub( element, 1, 1 ) ~= "|" ) then
-				return true;
-			end
+		if( element and string.sub( element, 1, 1 ) ~= "|" ) then
+			return true;
 		end
 	end		
 

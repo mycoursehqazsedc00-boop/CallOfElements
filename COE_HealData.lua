@@ -44,7 +44,7 @@ COE["DefClassHealth"] = {
 -------------------------------------------------------------------]]
 function COE:CreateHealingSpell()
 
-	return { SpellID = 0, Type = "", Rank = 0, Mana = 0, MinAmount = 0, 
+	return { SpellID = 0, APISpellID = 0, Type = "", Rank = 0, Mana = 0, MinAmount = 0, 
 		MaxAmount = 0, AvgAmount = 0 };
 
 end
@@ -87,6 +87,8 @@ end
 	PURPOSE: Scans the spellbook for available healing spells and
 		populates the COE.HealData list
 -------------------------------------------------------------------]]
+local _spellInfoBuf = {};
+
 function COE:ScanHealingSpells()
 
 	COE:DebugMessage( "Scanning Healing Spells..." );
@@ -118,31 +120,35 @@ function COE:ScanHealingSpells()
 			heal.SpellID = i;
 			heal.Type = SpellName;
 
-			-- extract mana cost and amount of healing from the tooltip
-			-- ---------------------------------------------------------
-			COETotemTT:SetSpell( i, BOOKTYPE_SPELL );
-					
-			local text = COETotemTTTextLeft2:GetText();
-			local value;
-			if( text ) then
-				_,_,value = string.find( text, COESTR_TOTEMMANA );
-			end
-			if( value ) then
-				heal.Mana = tonumber( value );
+			-- extract mana cost and amount of healing via C_Spell (fallback tooltip)
+			-- ---------------------------------------------------------------------
+			local sbInfo = C_SpellBook.GetSpellBookItemInfo( i, BOOKTYPE_SPELL and Enum.SpellBookSpellBank.Player or 0 );
+			local apiSpellID = sbInfo and sbInfo.spellID or nil;
+			local spellInfo = apiSpellID and C_Spell.GetSpellInfo( apiSpellID, _spellInfoBuf ) or nil;
+			heal.APISpellID = apiSpellID or 0;
+
+			if( spellInfo and spellInfo.cost ) then
+				heal.Mana = spellInfo.cost;
 			else
 				valid = false;
-			end			
-			
-			text = COETotemTTTextLeft4:GetText();
-			if( text ) then
-				_,_,value = string.find( text, COESTR_MINAMOUNT );
+			end
+
+			local desc = apiSpellID and C_Spell.GetSpellDescription( apiSpellID ) or nil;
+			if( not desc ) then
+				COETotemTT:SetSpell( i, BOOKTYPE_SPELL );
+				desc = COETotemTTTextLeft4:GetText();
+			end
+
+			local value;
+			if( desc ) then
+				_,_,value = string.find( desc, COESTR_MINAMOUNT );
 				if( value ) then
 					heal.MinAmount = tonumber( value );
 				else
 					valid = false;
 				end
 
-				_,_,value = string.find( text, COESTR_MAXAMOUNT );
+				_,_,value = string.find( desc, COESTR_MAXAMOUNT );
 				if( value ) then
 					heal.MaxAmount = tonumber( value );
 				else

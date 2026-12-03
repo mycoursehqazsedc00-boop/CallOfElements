@@ -106,18 +106,13 @@ function COE_Twist:Init()
 	this:RegisterEvent( "PLAYER_ENTERING_WORLD" );
 	this:RegisterEvent( "LEARNED_SPELL_IN_TAB" );
 	this:RegisterEvent( "PLAYER_DEAD" );
-
-	-- Hook COE_Totem:ActivatePendingTotem for Vanilla fallback detection
-	if( COE_Totem and COE_Totem.ActivatePendingTotem and not COE_Twist.HookedActivate ) then
-		local origActivate = COE_Totem.ActivatePendingTotem;
-		COE_Totem.ActivatePendingTotem = function( self, totem )
-			origActivate( self, totem );
-			if( totem and totem.SpellName ) then
-				COE_Twist:OnTotemCastConfirmed( totem.SpellName );
-			end
-		end
-		COE_Twist.HookedActivate = true;
+	if( this.RegisterUnitEvent ) then
+		this:RegisterUnitEvent( "UNIT_SPELLCAST_SUCCEEDED", "player" );
+	else
+		this:RegisterEvent( "UNIT_SPELLCAST_SUCCEEDED" );
 	end
+
+	COE_Twist.WFDurationObj = C_DurationUtil.CreateDuration();
 
 	-- Allow Escape to close the Twist Menu
 	if( UISpecialFrames ) then
@@ -146,7 +141,19 @@ function COE_Twist:OnEvent( event )
 		COE_Twist.LastWFTime = 0;
 		COE_Twist.NeedSecondary = false;
 		COE_Twist.AlertedRefresh = false;
+		if( COE_Twist.WFDurationObj and COE_TwistStatusBar ) then
+			COE_Twist.WFDurationObj:SetTimeFromStart( 0, 0 );
+			COE_TwistStatusBar:SetTimerDuration( COE_Twist.WFDurationObj, Enum.StatusBarInterpolation.Immediate, Enum.StatusBarTimerDirection.RemainingTime );
+		end
 		COE_Twist:RefreshUI();
+	elseif( event == "UNIT_SPELLCAST_SUCCEEDED" ) then
+		-- ClassicAPI: arg1=unit, arg2=castGUID, arg3=spellID, arg4=spellName
+		if( arg1 == "player" ) then
+			local spellName = arg4 or (arg3 and C_Spell.GetSpellName( arg3 ));
+			if( spellName ) then
+				COE_Twist:OnTotemCastConfirmed( spellName );
+			end
+		end
 	elseif( event == "SPELL_GO_SELF" ) then
 		-- Nampower: arg1 is spellId
 		if( HAS_NP and arg1 and type( GetSpellNameAndRankForId ) == "function" ) then
@@ -179,6 +186,11 @@ function COE_Twist:OnTotemCastConfirmed( spellName )
 		COE_Twist.LastWFTime = now;
 		COE_Twist.NeedSecondary = true;
 		COE_Twist.AlertedRefresh = false;
+		if( COE_Twist.WFDurationObj and COE_TwistStatusBar ) then
+			COE_Twist.WFDurationObj:SetTimeFromStart( now, db.RefreshTime );
+			COE_TwistStatusBar:SetStatusBarColor( 0.2, 0.85, 0.4 );
+			COE_TwistStatusBar:SetTimerDuration( COE_Twist.WFDurationObj, Enum.StatusBarInterpolation.Immediate, Enum.StatusBarTimerDirection.RemainingTime );
+		end
 		if( db.ManualAlert and not db.AutoTwist ) then
 			COE:Notification( "Twist -> " .. db.SecondaryTotem .. "!", COECOL_TOTEMCLEANSING );
 		end
@@ -381,8 +393,6 @@ function COE_Twist:UpdateLiveStatus()
 	end
 
 	if( COE_TwistStatusBar ) then
-		COE_TwistStatusBar:SetMinMaxValues( 0, db.RefreshTime );
-		COE_TwistStatusBar:SetValue( rem );
 		if( rem <= 1.5 and rem > 0 ) then
 			COE_TwistStatusBar:SetStatusBarColor( 1.0, 0.5, 0.0 );
 		elseif( rem > 0 ) then

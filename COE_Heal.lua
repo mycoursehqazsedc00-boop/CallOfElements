@@ -119,11 +119,11 @@ function COE_Heal:Heal( type )
 
 	-- then determine the right spell and rank to use
 	-- -----------------------------------------------
-	local id, spell, rank;
+	local id, spell, rank, apiID;
 	if( type == "best" ) then
-		id, spell, rank = COE_Heal:DetermineBestSpell( COE.HealData.Sorted, target.max - target.current );
+		id, spell, rank, apiID = COE_Heal:DetermineBestSpell( COE.HealData.Sorted, target.max - target.current );
 	else
-		id, spell, rank = COE_Heal:DetermineBattleSpell( target.max - target.current );
+		id, spell, rank, apiID = COE_Heal:DetermineBattleSpell( target.max - target.current );
 	end
 	
 	if( not id ) then
@@ -140,14 +140,15 @@ function COE_Heal:Heal( type )
 		return;
 	end
 	
-	-- is the target in range?
-	-- ------------------------
-
-	-- cast spell
-	-- -----------
+	-- cast spell directly at target via ClassicAPI C_Spell.CastAtUnit
+	-- ----------------------------------------------------------------
 	COE:Message( string.format( COESTR_HEALING, UnitName( target.target ), spell, rank ) );
-	CastSpell( id, BOOKTYPE_SPELL );
-	SpellTargetUnit( target.target );
+	if( apiID and apiID > 0 ) then
+		C_Spell.CastAtUnit( apiID, target.target );
+	else
+		CastSpell( id, BOOKTYPE_SPELL );
+		SpellTargetUnit( target.target );
+	end
 
 
 end
@@ -168,9 +169,22 @@ end
 		it will return this target instead, if no party/raid 
 		member falls below the OverrideTarget threshold 
 -------------------------------------------------------------------]]
+local function IsHealTargetValid( unit, rangeSpellID )
+	if( not UnitExists( unit ) or not UnitIsConnected( unit ) or not UnitIsVisible( unit ) or UnitIsDeadOrGhost( unit ) ) then
+		return false;
+	end
+	if( rangeSpellID and rangeSpellID > 0 and unit ~= "player" ) then
+		if( C_Spell.IsSpellInRange( rangeSpellID, unit ) == false ) then
+			return false;
+		end
+	end
+	return true;
+end
+
 function COE_Heal:DetermineHealTarget()
 	
 	local toBeHealed = { target = nil, ratio = 1.0, current = 0, max = 0 };
+	local rangeSpellID = COE.HealData.Sorted[1] and COE.HealData.Sorted[1].APISpellID or 0;
 	
 	-- first check the player
 	-- -----------------------
@@ -193,7 +207,7 @@ function COE_Heal:DetermineHealTarget()
 	if( numRaid > 0 ) then
 		for i = 1, numRaid do
 			unit = "raid" .. i;
-			if( UnitExists( unit ) and UnitIsConnected( unit ) and UnitIsVisible( unit ) and not UnitIsDeadOrGhost( unit ) ) then
+			if( IsHealTargetValid( unit, rangeSpellID ) ) then
 				curHealth = UnitHealth( unit );
 				maxHealth = UnitHealthMax( unit );
 				if( maxHealth > 0 and curHealth > 0 ) then
@@ -210,7 +224,7 @@ function COE_Heal:DetermineHealTarget()
 	else
 		for i = 1, GetNumPartyMembers() do
 			unit = "party" .. i;
-			if( UnitExists( unit ) and UnitIsConnected( unit ) and UnitIsVisible( unit ) and not UnitIsDeadOrGhost( unit ) ) then
+			if( IsHealTargetValid( unit, rangeSpellID ) ) then
 				curHealth = UnitHealth( unit );
 				maxHealth = UnitHealthMax( unit );
 				if( maxHealth > 0 and curHealth > 0 ) then
@@ -228,7 +242,7 @@ function COE_Heal:DetermineHealTarget()
 	
 	-- do we have a friendly target?
 	-- ------------------------------
-	if( UnitExists( "target" ) and UnitIsFriend( "player", "target" ) and UnitIsConnected( "target" ) and UnitIsVisible( "target" ) and not UnitIsDeadOrGhost( "target" ) ) then
+	if( UnitIsFriend( "player", "target" ) and IsHealTargetValid( "target", rangeSpellID ) ) then
 		if( UnitInParty( "target" ) or UnitInRaid( "target" ) ) then
 			curHealth = UnitHealth( "target" );
 			maxHealth = UnitHealthMax( "target" );
@@ -316,7 +330,7 @@ function COE_Heal:DetermineBestSpell( spelltable, healamount )
 				if( lowerRank ) then
 					COE:Message( string.format( COESTR_HEALLOWERRANK, spell.Rank ) );
 				end
-				return spell.SpellID, spell.Type, spell.Rank;
+				return spell.SpellID, spell.Type, spell.Rank, spell.APISpellID;
 			end
 			
 		end
@@ -342,7 +356,7 @@ function COE_Heal:DetermineBestSpell( spelltable, healamount )
 		COE:Message( COESTR_HEALOOM );
 		return nil;
 	else
-		return spell.SpellID, spell.Type, 1;
+		return spell.SpellID, spell.Type, 1, spell.APISpellID;
 	end
 
 end

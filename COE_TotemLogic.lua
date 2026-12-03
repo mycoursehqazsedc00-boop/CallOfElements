@@ -124,7 +124,7 @@ function COESched_AdviseTotem( totem, msg )
 		
 		-- reschedule
 		-- -----------
-		Chronos.scheduleByName( "COEAdvise" .. msg, COE.AdvisorWarningInterval, COESched_AdviseTotem, totem, msg );
+		COE:Schedule( "COEAdvise" .. msg, COE.AdvisorWarningInterval, COESched_AdviseTotem, totem, msg );
 	end		
 
 end
@@ -222,7 +222,7 @@ function COESched_RunAdvisor()
 	
 	-- reschedule
 	-- -----------
-	Chronos.scheduleByName( "COEAdvise", COE.AdvisorInterval, COESched_RunAdvisor );
+	COE:Schedule( "COEAdvise", COE.AdvisorInterval, COESched_RunAdvisor );
 	
 end
 
@@ -233,36 +233,27 @@ end
 	PURPOSE: Scans the specified target for debuffs that are 
 		curable by totems 
 -------------------------------------------------------------------]]
+local _debuffBuf = {};
+
 function COE_Totem:ScanTargetForDebuff( target )
 
 	local slot = 1;
 	local poison, disease, tremor = false, false, false;
 
-	-- iterate over all possible 16 debuff slots
-	-- ------------------------------------------
-	COETotemTTTextLeft1:SetText( "" );
-	COETotemTTTextRight1:SetText( "" );
-	COETotemTT:SetUnitDebuff( target, slot );
-	
-	local debufftype = COETotemTTTextRight1:GetText();
-	local debuffname = COETotemTTTextLeft1:GetText();
-	
-	while( debuffname and slot <= 16 and not(poison and disease and tremor) ) do
-	
+	-- iterate over all possible 16 debuff slots using C_UnitAuras (reusable buf = 0 GC)
+	-- ----------------------------------------------------------------------------------
+	local aura = C_UnitAuras.GetDebuffDataByIndex( target, slot, nil, _debuffBuf );
+	while( aura and slot <= 16 and not(poison and disease and tremor) ) do
+		local debufftype = aura.dispelName;
+		local debuffname = aura.name;
+
 		if( debufftype == COESTR_POISON ) then
-			-- it's a poison debuff
-			-- ---------------------
 			poison = true;
 		elseif( debufftype == COESTR_DISEASE ) then
-			-- it's a disease debuff
-			-- ---------------------
 			disease = true;
 		end
 
-		if( not tremor ) then
-			-- check if it's a debuff curable
-			-- by the tremor totem (even if debufftype is nil)
-			-- -----------------------------------------------
+		if( not tremor and debuffname ) then
 			local debuff;
 			for debuff in COESTR_TREMOR do
 				if( debuffname == COESTR_TREMOR[debuff] ) then
@@ -271,15 +262,10 @@ function COE_Totem:ScanTargetForDebuff( target )
 				end
 			end
 		end
-	
+
 		slot = slot + 1;
-		COETotemTTTextLeft1:SetText( "" );
-		COETotemTTTextRight1:SetText( "" );
-		COETotemTT:SetUnitDebuff( target, slot );
-	
-		debufftype = COETotemTTTextRight1:GetText();
-		debuffname = COETotemTTTextLeft1:GetText();
-	end  
+		aura = C_UnitAuras.GetDebuffDataByIndex( target, slot, nil, _debuffBuf );
+	end
 
 	return poison, disease, tremor;
 	
@@ -637,6 +623,139 @@ end
 		The pending totem's timer is activated on the next
 		successful SPELLCAST_STOP or removed if it times out first 
 -------------------------------------------------------------------]]
+local TOTEM_SLOT_ELEMENT = {
+	[1] = "Fire",
+	[2] = "Earth",
+	[3] = "Water",
+	[4] = "Air",
+};
+
+function COE_Totem:SyncAllTotemSlots()
+	local slot;
+	for slot = 1, 4 do
+		COE_Totem:OnTotemSlotUpdate( slot );
+	end
+end
+
+function COE_Totem:OnTotemSlotUpdate( slot )
+	if( COE_Config:GetSaved( COEOPT_ENABLETIMERS ) == 0 ) then
+		return;
+	end
+	local element = TOTEM_SLOT_ELEMENT[slot];
+	if( not element ) then
+		return;
+	end
+
+	local haveTotem, totemName, startTime, duration, icon, modRate, spellID = GetTotemInfo( slot );
+	if( startTime and startTime > 0 ) then
+		local totem = nil;
+		local rank = nil;
+		if( spellID and spellID > 0 and COE.TotemBySpellID and COE.TotemBySpellID[spellID] ) then
+			totem = COE.TotemBySpellID[spellID].totem;
+			rank = COE.TotemBySpellID[spellID].rank;
+		end
+		if( not totem and totemName and totemName ~= "" ) then
+			local i;
+			for i = 1, COE.TotemCount do
+				if( COE.TotemData[i].SpellName == totemName ) then
+					totem = COE.TotemData[i];
+					rank = totem.MaxRank;
+					break;
+				end
+			end
+		end
+		if( not totem and icon and icon ~= "" ) then
+			local i;
+			for i = 1, COE.TotemCount do
+				if( COE.TotemData[i].Element == element and COE.TotemData[i].Texture == icon ) then
+					totem = COE.TotemData[i];
+					rank = totem.MaxRank;
+					break;
+				end
+			end
+		end
+
+		if( totem ) then
+			-- Skip duplicate PLAYER_TOTEM_UPDATE fired when creature name arrives
+			if( totem.isActive and totem.TimerStart == startTime ) then
+				return;
+			end
+			COE_Totem:ActivateTotemFromEngine( totem, rank or totem.MaxRank, startTime, duration );
+		end
+	else
+		local active = COE.ActiveTotems[element];
+		if( active and active.isActive ) then
+			local wasDestroyed = (active.TimerStart and active.CurDuration and (GetTime() < active.TimerStart + active.CurDuration - 1.0));
+			if( wasDestroyed and COE_Config:GetSaved( COEOPT_TIMERNOTIFICATIONS ) == 1 ) then
+				local label = active.isTrinket and COESTR_TRINKET_TOTEM or active.SpellName;
+				COE:Notification( string.format( COESTR_TOTEMDESTROYED, label ), COECOL_TOTEMDESTROYED );
+			end
+			COE_Totem:DeactivateTimer( active );
+			COE.ActiveTotems[element] = nil;
+		end
+	end
+end
+
+function COE_Totem:ActivateTotemFromEngine( totem, useRank, startTime, engineDuration )
+	if( not totem ) then
+		return;
+	end
+	local rankData = totem.Ranks[useRank] or totem.Ranks[totem.MaxRank] or totem.Ranks[0];
+
+	local active = COE.ActiveTotems[totem.Element];
+	if( active and active ~= totem ) then
+		COE_Totem:DeactivateTimer( active );
+	end
+
+	local dur = (engineDuration and engineDuration > 0) and engineDuration or (rankData and rankData.Duration or 0);
+	totem.TimerStart = startTime or GetTime();
+	totem.CurDuration = dur;
+	totem.CurHealth = rankData and rankData.Health or 0;
+
+	if( rankData and rankData.Cooldown and rankData.Cooldown > 0 ) then
+		totem.CurCooldown = rankData.Cooldown;
+		totem.CooldownStart = totem.TimerStart;
+		COE:Schedule( "COECooldownSwitch" .. totem.SpellName, totem.CurCooldown, COESched_CooldownEnd, totem );
+	end
+
+	if( totem.CurDuration >= 10 ) then
+		COE:Schedule( "COEWarn10" .. totem.SpellName, totem.CurDuration - 10, COESched_ExpirationWarning, 10, totem );
+	end
+	if( totem.CurDuration >= 5 ) then
+		COE:Schedule( "COEWarn5" .. totem.SpellName, totem.CurDuration - 5, COESched_ExpirationWarning, 5, totem );
+	end
+	if( totem.CurDuration > 0 ) then
+		COE:Schedule( "COEWarn0" .. totem.SpellName, totem.CurDuration, COESched_ExpirationWarning, 0, totem );
+	end
+
+	COE.ActiveTotems[totem.Element] = totem;
+	totem.isActive = true;
+
+	if( COE_Config:GetSaved( COEOPT_TIMERFRAME ) == 1 ) then
+		local timerBtn = getglobal( "COETimer" .. totem.Element );
+		if( timerBtn ) then
+			timerBtn.totem = totem;
+			COETimerFrame:Show();
+		end
+	end
+
+	local activeset = COE_Config:GetSaved( COEOPT_ACTIVESET );
+	if( COE.TotemSets[activeset] and COE.TotemSets[activeset][totem.Element] and
+		COE.TotemSets[activeset][totem.Element].SpellName == totem.SpellName ) then
+		COE.SetCycle[totem.Element] = true;
+	end
+
+	local elementFrame = getglobal( "COE" .. totem.Element .. "Frame" );
+	if( elementFrame ) then
+		if( COE_Config:GetSaved( COEOPT_DISPLAYMODE ) == COEMODE_TIMERSONLY ) then
+			COE_Totem:Invalidate( elementFrame, true, true, true );
+			COETotemFrame.Reconfigure = true;
+		else
+			COE_Totem:Invalidate( elementFrame, false, false, true );
+		end
+	end
+end
+
 function COE_Totem:SetPendingTotem( totem, rank )
 
 	if( totem ) then
@@ -653,7 +772,7 @@ function COE_Totem:SetPendingTotem( totem, rank )
 		-- -----------------------------------------
 		COE:DebugMessage( "Setting pending timeout to: " .. timeout .. " msec" ); 
 		
-		Chronos.scheduleByName( "COE_Pending", timeout, COESched_CheckPendingTotem );
+		COE:Schedule( "COE_Pending", timeout, COESched_CheckPendingTotem );
 	else
 		COE.TotemPending.Totem = nil;
 		COE.TotemPending.UseRank = 0; 
@@ -708,7 +827,7 @@ function COE_Totem:ActivatePendingTotem( totem )
 
 	-- activate timer
 	-- ---------------
-	Chronos.startTimer( "COE" .. totem.SpellName );
+	totem.TimerStart = GetTime();
 	totem.CurDuration = rankData.Duration or 0;
 	totem.CurHealth = rankData.Health or 0;
 
@@ -716,20 +835,20 @@ function COE_Totem:ActivatePendingTotem( totem )
 	-- -----------------------------------------------------
 	if( rankData.Cooldown and rankData.Cooldown > 0 ) then
 		totem.CurCooldown = rankData.Cooldown;
-		Chronos.startTimer( "COECooldown" .. totem.SpellName );	
-		Chronos.scheduleByName( "COECooldownSwitch" .. totem.SpellName, totem.CurCooldown, COESched_CooldownEnd, totem );	
+		totem.CooldownStart = GetTime();
+		COE:Schedule( "COECooldownSwitch" .. totem.SpellName, totem.CurCooldown, COESched_CooldownEnd, totem );	
 	end
 
 	-- activate warning timers
 	-- ------------------------
 	if( totem.CurDuration >= 10 ) then
-		Chronos.scheduleByName( "COEWarn10" .. totem.SpellName, totem.CurDuration - 10, COESched_ExpirationWarning, 10, totem );
+		COE:Schedule( "COEWarn10" .. totem.SpellName, totem.CurDuration - 10, COESched_ExpirationWarning, 10, totem );
 	end
 	if( totem.CurDuration >= 5 ) then
-		Chronos.scheduleByName( "COEWarn5" .. totem.SpellName, totem.CurDuration - 5, COESched_ExpirationWarning, 5, totem );
+		COE:Schedule( "COEWarn5" .. totem.SpellName, totem.CurDuration - 5, COESched_ExpirationWarning, 5, totem );
 	end
 	if( totem.CurDuration > 0 ) then
-		Chronos.scheduleByName( "COEWarn0" .. totem.SpellName, totem.CurDuration, COESched_ExpirationWarning, 0, totem );
+		COE:Schedule( "COEWarn0" .. totem.SpellName, totem.CurDuration, COESched_ExpirationWarning, 0, totem );
 	end
 
 	-- mark totem as active
@@ -792,10 +911,10 @@ function COE_Totem:DeactivateTimer( totem )
 		
 		-- end timers
 		-- -----------	
-		Chronos.endTimer( "COE" .. totem.SpellName );
-		Chronos.unscheduleByName( "COEWarn10" ..totem.SpellName ); 
-		Chronos.unscheduleByName( "COEWarn5" ..totem.SpellName ); 
-		Chronos.unscheduleByName( "COEWarn0" ..totem.SpellName ); 
+		totem.TimerStart = 0;
+		COE:Unschedule( "COEWarn10" .. totem.SpellName ); 
+		COE:Unschedule( "COEWarn5" .. totem.SpellName ); 
+		COE:Unschedule( "COEWarn0" .. totem.SpellName ); 
 
 		-- reset totem data
 		-- ------------------
@@ -841,12 +960,11 @@ end
 -------------------------------------------------------------------]]
 function COE_Totem:IsTimerActive( totem )
 
-	if( not totem ) then
+	if( not totem or not totem.CurDuration or totem.CurDuration <= 0 or not totem.TimerStart or totem.TimerStart <= 0 ) then
 		return false;
 	end
 	
-	return (totem.CurDuration > 0) and 
-		   (totem.CurDuration - Chronos.getTimer( "COE" .. totem.SpellName ) > 0);
+	return (totem.TimerStart + totem.CurDuration) > GetTime();
 
 end
 
@@ -858,10 +976,11 @@ end
 -------------------------------------------------------------------]]
 function COE_Totem:GetTimeLeft( totem )
 
-	if( totem.CurDuration == 0 ) then
+	if( not totem or not totem.CurDuration or totem.CurDuration == 0 or not totem.TimerStart or totem.TimerStart <= 0 ) then
 		return 0;
 	else
-		return totem.CurDuration - Chronos.getTimer( "COE" .. totem.SpellName );
+		local rem = (totem.TimerStart + totem.CurDuration) - GetTime();
+		return (rem > 0) and rem or 0;
 	end  
 
 end
@@ -874,10 +993,11 @@ end
 -------------------------------------------------------------------]]
 function COE_Totem:GetCooldownLeft( totem )
 
-	if( totem.CurCooldown == 0 ) then
+	if( not totem or not totem.CurCooldown or totem.CurCooldown == 0 or not totem.CooldownStart or totem.CooldownStart <= 0 ) then
 		return 0;
 	else
-		return totem.CurCooldown - Chronos.getTimer( "COECooldown" .. totem.SpellName );
+		local rem = (totem.CooldownStart + totem.CurCooldown) - GetTime();
+		return (rem > 0) and rem or 0;
 	end  
 
 end
@@ -920,7 +1040,7 @@ end
 -------------------------------------------------------------------]]
 function COESched_CooldownEnd( totem )
 
-	Chronos.endTimer( "COECooldown" .. totem.SpellName );
+	totem.CooldownStart = 0;
 	totem.CurCooldown = 0;
 
 end

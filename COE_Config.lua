@@ -737,11 +737,11 @@ function COEOptionEnableAdvisor()
 		-- schedule only if not already scheduled to prevent
 		-- rescheduling on config dialog display
 		-- --------------------------------------------------
-		if( not Chronos.isScheduledByName( "COEAdvise" ) ) then
-			Chronos.scheduleByName( "COEAdvise", COE.AdvisorInterval, COESched_RunAdvisor );
+		if( not COE:IsScheduled( "COEAdvise" ) ) then
+			COE:Schedule( "COEAdvise", COE.AdvisorInterval, COESched_RunAdvisor );
 		end
 	else
-		Chronos.unscheduleByName( "COEAdvise" );
+		COE:Unschedule( "COEAdvise" );
 		COE.CleansingTotems.Tremor.Warn = false;
 		COE.CleansingTotems.Disease.Warn = false;
 		COE.CleansingTotems.Poison.Warn = false;

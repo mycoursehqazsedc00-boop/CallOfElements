@@ -44,6 +44,34 @@ COE["ForceUpdate"] = COE.UpdateInterval * 2;
 COE["AdvisorInterval"] = 1;
 COE["AdvisorWarningInterval"] = 7;
 
+COE.ScheduledTimers = {};
+
+function COE:Schedule( name, delay, func, arg1, arg2, arg3 )
+	COE:Unschedule( name );
+	if( not func ) then
+		return;
+	end
+	if( not delay or delay < 0 ) then
+		delay = 0;
+	end
+	COE.ScheduledTimers[name] = C_Timer.NewTimer( delay, function()
+		COE.ScheduledTimers[name] = nil;
+		func( arg1, arg2, arg3 );
+	end );
+end
+
+function COE:Unschedule( name )
+	local timer = COE.ScheduledTimers[name];
+	if( timer ) then
+		timer:Cancel();
+		COE.ScheduledTimers[name] = nil;
+	end
+end
+
+function COE:IsScheduled( name )
+	return COE.ScheduledTimers[name] ~= nil;
+end
+
 
 --[[ ----------------------------------------------------------------
 	METHOD: COE:Init

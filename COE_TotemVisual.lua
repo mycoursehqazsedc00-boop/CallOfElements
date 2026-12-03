@@ -57,21 +57,13 @@ function COE_Totem:InitMainFrame()
 	this.AdvisorTime = 0;
 	this.Reconfigure = true;
 	
-	-- setup timer hooks
-	-- ------------------
-	COE_Totem:SetupTimerHooks();
-	
-	-- register events
-	-- ----------------
+	-- register events (using ClassicAPI PLAYER_TOTEM_UPDATE instead of global cast hooks & chat regex)
+	-- -----------------------------------------------------------------------------------------------
 	this:RegisterEvent( "PLAYER_ENTERING_WORLD" );
 	this:RegisterEvent( "LEARNED_SPELL_IN_TAB" );
 	this:RegisterEvent( "PLAYER_TARGET_CHANGED" );
 	this:RegisterEvent( "PLAYER_DEAD" );
-
-	this:RegisterEvent( "CHAT_MSG_COMBAT_CREATURE_VS_SELF_HITS" );
-	this:RegisterEvent( "CHAT_MSG_COMBAT_HOSTILEPLAYER_HITS" );
-	this:RegisterEvent( "CHAT_MSG_SPELL_CREATURE_VS_SELF_DAMAGE" );
-	this:RegisterEvent( "CHAT_MSG_SPELL_HOSTILEPLAYER_DAMAGE" );
+	this:RegisterEvent( "PLAYER_TOTEM_UPDATE" );
 
 end
 
@@ -92,11 +84,12 @@ function COE_Totem:OnMainFrameEvent( event )
 		-- because spells cannot be retrieved there yet
 		-- -------------------------------------------------------------------
 		COE_Totem:Rescan();
+		COE_Totem:SyncAllTotemSlots();
 
 		-- start advisor schedule
 		-- -----------------------
 		if( COE_Config:GetSaved( COEOPT_ADVISOR ) == 1 ) then		
-			Chronos.scheduleByName( "COEAdvise", COE.AdvisorInterval, COESched_RunAdvisor );
+			COE:Schedule( "COEAdvise", COE.AdvisorInterval, COESched_RunAdvisor );
 		end
 		
 		-- get current element frame coordinates
@@ -128,18 +121,8 @@ function COE_Totem:OnMainFrameEvent( event )
 		-- ----------------------------
 		COE_Totem:ResetTimers();
 		
-	elseif ( event == "CHAT_MSG_SPELL_CREATURE_VS_SELF_DAMAGE" or 
-			 event == "CHAT_MSG_COMBAT_CREATURE_VS_SELF_HITS" or
-			 event == "CHAT_MSG_SPELL_HOSTILEPLAYER_DAMAGE" or
-			 event == "CHAT_MSG_COMBAT_HOSTILEPLAYER_HITS" ) then
-
-		if( COE_Config:GetSaved( COEOPT_ENABLETOTEMBAR ) == 0 ) then
-			return;
-		end
-
-		-- Assign totem damage
-		-- --------------------		
-		COE_Totem:TotemDamage();	
+	elseif( event == "PLAYER_TOTEM_UPDATE" ) then
+		COE_Totem:OnTotemSlotUpdate( arg1 );
 	end
 	
 end
@@ -956,6 +939,17 @@ function COE_Totem:OnTotemButtonLoad()
 	this.UpdateTime = 0;
 	this.Flashtime = 0;
 	this.ElementFrame = this:GetParent();
+	this._cdStart = 0;
+	this._cdDur = 0;
+
+	-- native ClassicAPI Cooldown frame for smooth sweep & countdown numbers
+	-- ----------------------------------------------------------------------
+	local nativeCD = CreateFrame( "Cooldown", this:GetName() .. "NativeCD", this, "CooldownFrameTemplate" );
+	nativeCD:SetAllPoints( this );
+	nativeCD:SetDrawBling( false );
+	nativeCD:SetHideCountdownNumbers( false );
+	nativeCD:Hide();
+	this.nativeCD = nativeCD;
 
 	-- register for drag
 	-- ------------------
@@ -970,7 +964,6 @@ function COE_Totem:OnTotemButtonLoad()
 	this:RegisterEvent( "UNIT_INVENTORY_CHANGED" );
 	this:RegisterEvent( "BAG_UPDATE" );
 	this:RegisterEvent( "UPDATE_BINDINGS" );
-	this:RegisterEvent( "SPELLCAST_STOP" );
 
 end
 
@@ -1017,8 +1010,8 @@ function COE_Totem:OnTotemButtonEvent( event )
 					-- start item cooldown
 					-- -------------------------------
 					totem.CurCooldown = 30;
-					Chronos.startTimer( "COECooldown" .. totem.SpellName );	
-					Chronos.scheduleByName( "COECooldownSwitch" .. totem.SpellName, totem.CurCooldown, COESched_CooldownEnd, totem );	
+					totem.CooldownStart = GetTime();
+					COE:Schedule( "COECooldownSwitch" .. totem.SpellName, totem.CurCooldown, COESched_CooldownEnd, totem );	
 					
 				end
 				
@@ -1026,7 +1019,7 @@ function COE_Totem:OnTotemButtonEvent( event )
 			else
 				local rankObj = totem.Ranks[1] or totem.Ranks[totem.MaxRank];
 				if( rankObj ) then
-					totem.ToolPresent = COE:IsToolPresent( rankObj.SpellID );
+					totem.ToolPresent = COE:IsToolPresent( rankObj.SpellID, rankObj.APISpellID, totem.ToolItemID );
 				end
 			end
 		end
@@ -1035,15 +1028,6 @@ function COE_Totem:OnTotemButtonEvent( event )
 		if( this.totem ) then
 			COE_Totem:UpdateTotemButtonHotKey();
 		end
-
-	elseif( event == "SPELLCAST_STOP" ) then
-		-- activate timer if totem is pending
-		-- -----------------------------------
-		if( COE_Config:GetSaved( COEOPT_ENABLETIMERS ) == 1 and 
-			this.totem and this.totem == COE.TotemPending.Totem ) then
-				COE_Totem:ActivatePendingTotem( this.totem );
-		end
-			
 	end
 	
 end
@@ -1340,7 +1324,7 @@ function COE_Totem:OnEnterTotemButton()
 	if( this.ElementFrame.Mode == "Flex" ) then
 		this.ElementFrame.Expanded = true;
 		COE_Totem:Invalidate( this.ElementFrame, false, false, true );
-		Chronos.unscheduleByName( "COEFlex" .. this.ElementFrame.Element );
+		COE:Unschedule( "COEFlex" .. this.ElementFrame.Element );
 	end  
 
 end
@@ -1362,7 +1346,7 @@ function COE_Totem:OnLeaveTotemButton()
 	-- schedule hiding of the dynamic buttons
 	-- ---------------------------------------	
 	if( this.ElementFrame.Mode == "Flex" ) then
-		Chronos.scheduleByName( "COEFlex" .. this.ElementFrame.Element, COE_Totem.FlexTime, COESched_HideDynamicButtons, this.ElementFrame ); 
+		COE:Schedule( "COEFlex" .. this.ElementFrame.Element, COE_Totem.FlexTime, COESched_HideDynamicButtons, this.ElementFrame ); 
 	end  
 end
 
@@ -1586,6 +1570,7 @@ function COE_Totem:SetTimerText()
 	
 	local timertext = getglobal( this:GetName() .. "Text" );
 	local overlaytex = getglobal( this:GetName().. "OverlayTex" );  
+	local nativeCD = this.nativeCD;
 
 	-- show timers only in timerframe and this is a bar button?
 	-- ---------------------------------------------------------
@@ -1593,66 +1578,42 @@ function COE_Totem:SetTimerText()
 		this:GetParent() ~= COETimerFrame ) then
 		timertext:Hide();
 		overlaytex:Hide();
+		if( nativeCD ) then
+			nativeCD:Clear();
+			this._cdStart = 0;
+			this._cdDur = 0;
+		end
 		return;
 	end;
 
 	if( COE_Config:GetSaved( COEOPT_ENABLETIMERS ) == 1 ) then
 		if( COE_Totem:IsTimerActive( this.totem ) ) then
-			-- format text
-			-- ------------
-			local time = COE_Totem:GetTimeLeft( this.totem );
-			local min = math.floor( time / 60 );
-			local sec = math.mod( math.floor( time ), 60 );
-			local text;
-		
-			if( min > 0 ) then
-				text = string.format( "%d:%02d", min, sec );
-			else
-				text = sec;
+			if( nativeCD ) then
+				local start = this.totem.TimerStart;
+				local dur = this.totem.CurDuration;
+				if( this._cdStart ~= start or this._cdDur ~= dur ) then
+					nativeCD:SetSwipeColor( 0.1, 0.1, 0.1, 0.70 );
+					nativeCD:SetCooldown( start, dur );
+					this._cdStart = start;
+					this._cdDur = dur;
+				end
+				timertext:Hide();
+				overlaytex:Hide();
 			end
-	
-			-- set text
-			-- ---------
-			timertext:SetText( text );
-		
-			-- set the color 
-			-- --------------	
-			overlaytex:SetVertexColor( 0.1, 0.1, 0.1, 0.75 );
-			timertext:SetVertexColor( 1, 1, 1, 1 );
-
-			-- show text and overlay
-			-- ----------------------
-			timertext:Show();
-			overlaytex:Show();
 			
-		elseif( this.totem.CurCooldown > 0 ) then
-		
-			-- format text
-			-- ------------
-			local time = COE_Totem:GetCooldownLeft( this.totem );
-			local min = math.floor( time / 60 );
-			local sec = math.mod( math.floor( time ), 60 );
-			local text;
-		
-			if( min > 0 ) then
-				text = string.format( "%d:%02d", min, sec );
-			else
-				text = sec;
+		elseif( this.totem.CurCooldown > 0 and this.totem.CooldownStart and this.totem.CooldownStart > 0 ) then
+			if( nativeCD ) then
+				local start = this.totem.CooldownStart;
+				local dur = this.totem.CurCooldown;
+				if( this._cdStart ~= start or this._cdDur ~= dur ) then
+					nativeCD:SetSwipeColor( 0.35, 0.0, 0.0, 0.75 );
+					nativeCD:SetCooldown( start, dur );
+					this._cdStart = start;
+					this._cdDur = dur;
+				end
+				timertext:Hide();
+				overlaytex:Hide();
 			end
-
-			-- set text
-			-- ---------
-			timertext:SetText( text );
-		
-			-- set the color 
-			-- --------------	
-			overlaytex:SetVertexColor( 1, 1, 1, 1 );
-			timertext:SetVertexColor( 1, 0, 0, 1 );
-
-			-- show text and overlay
-			-- ----------------------
-			timertext:Show();
-			overlaytex:Show();
 			
 		else
 			-- if timer has just expired, deactivate it
@@ -1662,10 +1623,20 @@ function COE_Totem:SetTimerText()
 
 			timertext:Hide();
 			overlaytex:Hide();
+			if( nativeCD and (this._cdStart ~= 0 or this._cdDur ~= 0) ) then
+				nativeCD:Clear();
+				this._cdStart = 0;
+				this._cdDur = 0;
+			end
 		end
 	else
 		timertext:Hide();
 		overlaytex:Hide();
+		if( nativeCD and (this._cdStart ~= 0 or this._cdDur ~= 0) ) then
+			nativeCD:Clear();
+			this._cdStart = 0;
+			this._cdDur = 0;
+		end
 	end
 
 end

@@ -5,11 +5,12 @@
 ## Client Mods Used
 | Mod | Purpose in this addon | Required? |
 |---|---|---|
+| ClassicAPI | Required (`PLAYER_TOTEM_UPDATE` / `GetTotemInfo`, `C_Timer`, `C_Spell`, `C_SpellBook`, `C_Item`, `C_UnitAuras`, `UNIT_SPELLCAST_SUCCEEDED`, `StatusBar:SetTimerDuration`, and native `CreateFrame("Cooldown")`) | Required |
 | Nampower | Accurate totem cast confirmation (`SPELL_GO_SELF`, `GetSpellNameAndRankForId`) and active-cast guard (`GetCastInfo`) for Totem Twisting | Optional |
 | SuperWoW | Real-time totem cast tracking (`UNIT_CASTEVENT`, `SpellInfo`) for Totem Twisting | Optional |
 | UnitXP SP3 | Optional OS taskbar notification (`UnitXP("notify", "taskbarIcon")`) when Windfury Totem is about to expire during manual twisting | Optional |
 
-*(The addon runs in strict Lua 5.0 and works without any optional DLLs; when optional mods are absent, it falls back to stock `SPELLCAST_STOP` / `ActivatePendingTotem` tracking.)*
+*(Requires `!!!ClassicAPI`. Optional DLLs enhance Totem Twisting accuracy and alerts when installed.)*
 
 ## Features
 - **Totem Bars & Dynamic Sets:** Configurable Earth, Fire, Water, and Air bars with Anchor/Flex/Timers-Only modes, totem ordering, PvP class auto-switching, and custom totem sets.
@@ -48,7 +49,14 @@ Totem Twisting lets you maintain the Windfury weapon buff (`~9–10s` linger dur
 - **Added (`COE_Twist.lua` / `COE_Twist.xml`):**
   - Totem Twisting engine with Auto Twist, Manual Twist Alerts, `/coe twist` rotation button/slash command, and `COETWISTNOW` / `COETWISTMENU` keybindings.
   - Draggable `COE_TwistFrame` menu UI and movable `COEMinimapButton` with persistent `COE_Saved.Twist` settings.
-  - Optional `Nampower`, `SuperWoW`, and `UnitXP SP3` integration with strict Lua 5.0 fallbacks.
+  - Optional `Nampower`, `SuperWoW`, and `UnitXP SP3` integration with fallbacks.
+- **ClassicAPI Modernization:**
+  - Removed legacy `Chronos.xml` / `Chronos.lua` dependency from `.toc` and replaced all scheduled timers/stopwatches with `C_Timer.NewTimer` and `GetTime()`.
+  - Replaced `COETotemTT` spell/reagent/debuff tooltip scans with `C_SpellBook.GetSpellBookItemInfo`, `C_Spell.GetSpellInfo`, `C_Spell.GetSpellDescription`, `C_Spell.GetSpellReagents`, `GetSpellBaseCooldown`, `C_Item.GetItemCount`, and `C_UnitAuras.GetDebuffDataByIndex`.
+  - Added engine-native `CreateFrame("Cooldown")` sweep and countdown numbers on totem buttons instead of per-`0.1s` Lua `SetText` formatting.
+  - Replaced global `CastSpell`/`CastSpellByName`/`UseAction`/`UseInventoryItem` hooks and combat-log regex totem destruction parsing with engine-native `PLAYER_TOTEM_UPDATE` + `GetTotemInfo(slot)` (including reload state sync).
+  - Upgraded `COE_Heal` with `C_Spell.IsSpellInRange` range filtering and `C_Spell.CastAtUnit` direct casting.
+  - Upgraded `COE_Twist` with `UNIT_SPELLCAST_SUCCEEDED` (`RegisterUnitEvent`) and `StatusBar:SetTimerDuration` (`C_DurationUtil.CreateDuration`) for smooth engine-driven bar animation.
 - **Fixed:**
   - **FPS / `OnUpdate` throttling:** Fixed `COE_Totem:UpdateFrame()` resetting `COETotemFrame.UpdateTime` instead of `this.UpdateTime`, and added missing `this.UpdateTime = 0` in `COE_Totem:UpdateTimerFrame()`.
   - **Cast hook compatibility:** Preserved the second argument (`onSelf` / unit) in the `CastSpellByName` hook so self-cast macros and client-mod targeted casts work properly.
