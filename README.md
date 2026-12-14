@@ -8,7 +8,7 @@
 | ClassicAPI | Required (`PLAYER_TOTEM_UPDATE` / `GetTotemInfo`, `C_Timer`, `C_Spell`, `C_SpellBook`, `C_Item`, `C_UnitAuras`, `UNIT_SPELLCAST_SUCCEEDED`, `StatusBar:SetTimerDuration`, and native `CreateFrame("Cooldown")`) | Required |
 | Nampower | Accurate totem cast confirmation (`SPELL_GO_SELF`, `GetSpellNameAndRankForId`) and active-cast guard (`GetCastInfo`) for Totem Twisting | Optional |
 | SuperWoW | Real-time totem cast tracking (`UNIT_CASTEVENT`, `SpellInfo`) for Totem Twisting | Optional |
-| UnitXP SP3 | Optional OS taskbar notification (`UnitXP("notify", "taskbarIcon")`) when Windfury Totem is about to expire during manual twisting | Optional |
+| UnitXP SP3 | Optional OS taskbar notification (`UnitXP("notify", "taskbarIcon")`) during manual twisting and line-of-sight filtering (`UnitXP("inSight", ...)`) for `COE_Heal` | Optional |
 
 *(Requires `!!!ClassicAPI`. Optional DLLs enhance Totem Twisting accuracy and alerts when installed.)*
 
@@ -55,7 +55,8 @@ Totem Twisting lets you maintain the Windfury weapon buff (`~9–10s` linger dur
   - Replaced `COETotemTT` spell/reagent/debuff tooltip scans with `C_SpellBook.GetSpellBookItemInfo`, `C_Spell.GetSpellInfo`, `C_Spell.GetSpellDescription`, `C_Spell.GetSpellReagents`, `GetSpellBaseCooldown`, `C_Item.GetItemCount`, and `C_UnitAuras.GetDebuffDataByIndex`.
   - Added engine-native `CreateFrame("Cooldown")` sweep and countdown numbers on totem buttons instead of per-`0.1s` Lua `SetText` formatting.
   - Replaced global `CastSpell`/`CastSpellByName`/`UseAction`/`UseInventoryItem` hooks and combat-log regex totem destruction parsing with engine-native `PLAYER_TOTEM_UPDATE` + `GetTotemInfo(slot)` (including reload state sync).
-  - Upgraded `COE_Heal` with `C_Spell.IsSpellInRange` range filtering and `C_Spell.CastAtUnit` direct casting.
+  - Upgraded `COE_Heal` with `C_Spell.IsSpellInRange` range filtering, optional UnitXP SP3 `UnitXP("inSight", ...)` line-of-sight filtering, and `C_Spell.CastAtUnit` direct casting.
+  - Upgraded `COE_TotemVisual` button usability checks with `C_Spell.IsSpellUsable`.
   - Upgraded `COE_Twist` with `UNIT_SPELLCAST_SUCCEEDED` (`RegisterUnitEvent`) and `StatusBar:SetTimerDuration` (`C_DurationUtil.CreateDuration`) for smooth engine-driven bar animation.
 - **Fixed:**
   - **FPS / `OnUpdate` throttling:** Fixed `COE_Totem:UpdateFrame()` resetting `COETotemFrame.UpdateTime` instead of `this.UpdateTime`, and added missing `this.UpdateTime = 0` in `COE_Totem:UpdateTimerFrame()`.

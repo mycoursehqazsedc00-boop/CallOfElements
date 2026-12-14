@@ -12,6 +12,8 @@ if( not COE_Heal ) then
 	COE_Heal = {};
 end
 
+local HAS_XP3 = false;
+
 
 --[[ ----------------------------------------------------------------
 	COE_Heal.Thresholds stores different healing thresholds
@@ -39,6 +41,7 @@ function COE_Heal:Init()
 		return;
 	end
 
+	this:RegisterEvent( "PLAYER_LOGIN" );
 	this:RegisterEvent( "PLAYER_ENTERING_WORLD" );
 
 end
@@ -51,7 +54,9 @@ end
 -------------------------------------------------------------------]]
 function COE_Heal:OnEvent( event )
 
-	if( event == "PLAYER_ENTERING_WORLD" ) then
+	if( event == "PLAYER_LOGIN" ) then
+		HAS_XP3 = pcall( UnitXP, "nop", "nop" );
+	elseif( event == "PLAYER_ENTERING_WORLD" ) then
 		-- load healing spells
 		-- --------------------
 		COE:ScanHealingSpells();
@@ -177,6 +182,9 @@ local function IsHealTargetValid( unit, rangeSpellID )
 		if( C_Spell.IsSpellInRange( rangeSpellID, unit ) == false ) then
 			return false;
 		end
+	end
+	if( HAS_XP3 and unit ~= "player" and not UnitXP( "inSight", "player", unit ) ) then
+		return false;
 	end
 	return true;
 end

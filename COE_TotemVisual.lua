@@ -1191,18 +1191,23 @@ function COE_Totem:UpdateTotemButtonIsUsable()
 	end
 
 	if( not this.totem.isTrinket ) then
-		-- now check for enough mana
-		-- --------------------------
-		local rank;
-		if( COE_Totem:RankModifierDown() ) then
-			rank = this.totem.Ranks[1];
-		else
-			rank = this.totem.Ranks[this.totem.MaxRank];
-		end
-	
-		if( rank.Mana > UnitMana( "player" ) ) then
-			icon:SetVertexColor(0.5, 0.5, 1.0);
-			normalTexture:SetVertexColor(0.5, 0.5, 1.0);
+		-- now check spell usability / mana via ClassicAPI C_Spell.IsSpellUsable
+		-- ----------------------------------------------------------------------
+		local rank = COE_Totem:RankModifierDown() and this.totem.Ranks[1] or this.totem.Ranks[this.totem.MaxRank];
+		if( rank ) then
+			if( rank.APISpellID and rank.APISpellID > 0 ) then
+				local usable, noMana = C_Spell.IsSpellUsable( rank.APISpellID );
+				if( noMana ) then
+					icon:SetVertexColor( 0.5, 0.5, 1.0 );
+					normalTexture:SetVertexColor( 0.5, 0.5, 1.0 );
+				elseif( not usable and this.totem.ToolPresent ) then
+					icon:SetVertexColor( 0.4, 0.4, 0.4 );
+					normalTexture:SetVertexColor( 1.0, 1.0, 1.0 );
+				end
+			elseif( rank.Mana > UnitMana( "player" ) ) then
+				icon:SetVertexColor( 0.5, 0.5, 1.0 );
+				normalTexture:SetVertexColor( 0.5, 0.5, 1.0 );
+			end
 		end
 	end
 
