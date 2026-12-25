@@ -6,9 +6,9 @@
 | Mod | Purpose in this addon | Required? |
 |---|---|---|
 | ClassicAPI | Required (`PLAYER_TOTEM_UPDATE` / `GetTotemInfo`, `C_Timer`, `C_Spell`, `C_SpellBook`, `C_Item`, `C_UnitAuras`, `UNIT_SPELLCAST_SUCCEEDED`, `StatusBar:SetTimerDuration`, and native `CreateFrame("Cooldown")`) | Required |
-| Nampower | Accurate totem cast confirmation (`SPELL_GO_SELF`, `GetSpellNameAndRankForId`) and active-cast guard (`GetCastInfo`) for Totem Twisting | Optional |
+| Nampower | Accurate totem cast confirmation (`SPELL_GO_SELF`, `GetSpellNameAndRankForId`), active-cast guard (`GetCastInfo`), and GCD spell queueing (`QueueSpellByName`) for Totem Twisting | Optional |
 | SuperWoW | Real-time totem cast tracking (`UNIT_CASTEVENT`, `SpellInfo`) for Totem Twisting | Optional |
-| UnitXP SP3 | Optional OS taskbar notification (`UnitXP("notify", "taskbarIcon")`) during manual twisting and line-of-sight filtering (`UnitXP("inSight", ...)`) for `COE_Heal` | Optional |
+| UnitXP SP3 | Optional OS taskbar notification (`UnitXP("notify", "taskbarIcon")`) during manual twisting, `30yd` totem-range check (`UnitXP("distanceBetween", ...)`) in Advisor, and line-of-sight filtering (`UnitXP("inSight", ...)`) for `COE_Heal` | Optional |
 
 *(Requires `!!!ClassicAPI`. Optional DLLs enhance Totem Twisting accuracy and alerts when installed.)*
 

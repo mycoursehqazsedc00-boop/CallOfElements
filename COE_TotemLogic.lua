@@ -136,7 +136,22 @@ end
 	PURPOSE: Scans the party/raid for debuffs that are curable by
 		totems and shows a notification if it finds such 
 -------------------------------------------------------------------]]
+local HAS_XP3 = false;
+
+local function IsUnitInTotemRange( unit )
+	if( not HAS_XP3 or unit == "player" ) then
+		return true;
+	end
+	local dist = UnitXP( "distanceBetween", "player", unit );
+	if( dist and dist > 30 ) then
+		return false;
+	end
+	return true;
+end
+
 function COESched_RunAdvisor()
+
+	HAS_XP3 = pcall( UnitXP, "nop", "nop" );
 
 	-- advisor still activated?
 	-- -------------------------
@@ -155,26 +170,26 @@ function COESched_RunAdvisor()
 	warnDisease = warnDisease or disease;
 	warnTremor = warnTremor or tremor;
 	
-	-- scan party
-	-- -----------
+	-- scan party (within 30yd totem range if UnitXP SP3 is present)
+	-- -------------------------------------------------------------
 	local i;
 	for i = 1, GetNumPartyMembers() do
 		if( warnPoison and warnDisease and warnTremor ) then
 			break;
 		end
 
-		-- scan party member
-		-- ------------------
-		poison, disease, tremor = COE_Totem:ScanTargetForDebuff( "party" .. i );
-		
-		warnPoison = warnPoison or poison;
-		warnDisease = warnDisease or disease;
-		warnTremor = warnTremor or tremor;
+		local partyUnit = "party" .. i;
+		if( IsUnitInTotemRange( partyUnit ) ) then
+			poison, disease, tremor = COE_Totem:ScanTargetForDebuff( partyUnit );
+			
+			warnPoison = warnPoison or poison;
+			warnDisease = warnDisease or disease;
+			warnTremor = warnTremor or tremor;
+		end
 
-		-- scan party member's pet
-		-- ------------------------
-		if( UnitExists( "partypet" .. i ) ) then
-			poison, disease, tremor = COE_Totem:ScanTargetForDebuff( "partypet" .. i );
+		local petUnit = "partypet" .. i;
+		if( UnitExists( petUnit ) and IsUnitInTotemRange( petUnit ) ) then
+			poison, disease, tremor = COE_Totem:ScanTargetForDebuff( petUnit );
 		
 			warnPoison = warnPoison or poison;
 			warnDisease = warnDisease or disease;
@@ -220,10 +235,7 @@ function COESched_RunAdvisor()
 		COE.CleansingTotems.Poison.Warn = false;
 	end
 	
-	-- reschedule
-	-- -----------
-	COE:Schedule( "COEAdvise", COE.AdvisorInterval, COESched_RunAdvisor );
-	
+	-- Event-driven: re-runs on UNIT_AURA / PARTY_MEMBERS_CHANGED (0% idle CPU)
 end
 
 

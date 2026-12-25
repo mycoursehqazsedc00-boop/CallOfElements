@@ -101,6 +101,32 @@ local TOTEM_TOOL_ELEMENTS = {
 	[5178] = "Air",
 };
 
+local KNOWN_TOTEM_ELEMENTS = {
+	["Earthbind Totem"] = "Earth",
+	["Stoneclaw Totem"] = "Earth",
+	["Stoneskin Totem"] = "Earth",
+	["Strength of Earth Totem"] = "Earth",
+	["Tremor Totem"] = "Earth",
+	["Fire Nova Totem"] = "Fire",
+	["Flametongue Totem"] = "Fire",
+	["Frost Resistance Totem"] = "Fire",
+	["Magma Totem"] = "Fire",
+	["Searing Totem"] = "Fire",
+	["Disease Cleansing Totem"] = "Water",
+	["Fire Resistance Totem"] = "Water",
+	["Healing Stream Totem"] = "Water",
+	["Mana Spring Totem"] = "Water",
+	["Mana Tide Totem"] = "Water",
+	["Poison Cleansing Totem"] = "Water",
+	["Grace of Air Totem"] = "Air",
+	["Grounding Totem"] = "Air",
+	["Nature Resistance Totem"] = "Air",
+	["Sentry Totem"] = "Air",
+	["Tranquil Air Totem"] = "Air",
+	["Windfury Totem"] = "Air",
+	["Windwall Totem"] = "Air",
+};
+
 function COE:CreateTotem()
 	return { SpellName = "", Element = "", Texture = "", 
 		ToolPresent = false, ToolItemID = nil, Ranks = {}, MaxRank = 0, isActive = false,
@@ -252,21 +278,34 @@ function COE:ScanTotems()
 					end
 				end
 
-				-- fallback to tooltip only if reagent lookup didn't identify element
-				-- -------------------------------------------------------------------
+				-- fallback to tooltip (scan all lines, not just Left4)
+				-- ----------------------------------------------------
 				if( not element ) then
+					COETotemTT:SetOwner( UIParent, "ANCHOR_NONE" );
+					COETotemTT:ClearLines();
 					COETotemTT:SetSpell( i, BOOKTYPE_SPELL );
-					local text = COETotemTTTextLeft4;
-					if( text and text:GetText() ) then
-						local _,_, rawElem = string.find( text:GetText(), COESTR_TOTEMTOOLS );
-						if( rawElem ) then
-							if( string.sub( rawElem, 1, 1 ) == "|" ) then
-								rawElem = string.sub( rawElem, 11 );
+					local lineIdx;
+					for lineIdx = 1, 10 do
+						local lineFS = getglobal( "COETotemTTTextLeft" .. lineIdx );
+						local lineText = lineFS and lineFS:GetText() or nil;
+						if( lineText ) then
+							local _,_, rawElem = string.find( lineText, COESTR_TOTEMTOOLS );
+							if( rawElem ) then
+								if( string.sub( rawElem, 1, 1 ) == "|" ) then
+									rawElem = string.sub( rawElem, 11 );
+								end
+								rawElem = COE:ElementFromTool( rawElem );
+								element = COE:LocalizedElement( rawElem );
+								if( element ) then
+									break;
+								end
 							end
-							rawElem = COE:ElementFromTool( rawElem );
-							element = COE:LocalizedElement( rawElem );
 						end
 					end
+				end
+
+				if( not element ) then
+					element = KNOWN_TOTEM_ELEMENTS[SpellName];
 				end
 
 				if( element and COE.TotemsAvailable[element] ~= nil ) then
@@ -274,17 +313,21 @@ function COE:ScanTotems()
 					COE.TotemsAvailable[element] = COE.TotemsAvailable[element] + 1;
 				else
 					COE:Message( COESTR_INVALIDELEMENT .. SpellName );
+					totem = nil;
 				end
 				
-				-- get totem texture
-				-- ------------------
-				totem.Texture = (spellInfo and spellInfo.iconID) or GetSpellTexture( i, BOOKTYPE_SPELL );
-			
-				-- get tool presence
-				-- ------------------
-				totem.ToolPresent = COE:IsToolPresent( i, apiSpellID, totem.ToolItemID );
+				if( totem ) then
+					-- get totem texture
+					-- ------------------
+					totem.Texture = (spellInfo and spellInfo.iconID) or GetSpellTexture( i, BOOKTYPE_SPELL );
+				
+					-- get tool presence
+					-- ------------------
+					totem.ToolPresent = COE:IsToolPresent( i, apiSpellID, totem.ToolItemID );
+				end
 			end
 
+			if( totem ) then
 			-- =======================================================================			
 			-- create new totem rank
 			-- =======================================================================			
@@ -350,6 +393,7 @@ function COE:ScanTotems()
 				-- update old saved variables versions by adding the element
 				-- ----------------------------------------------------------
 				COE_DisplayedTotems[SpellName]["Element"] = totem.Element;
+			end
 			end
 		end
 	

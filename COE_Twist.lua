@@ -263,16 +263,28 @@ function COE_Twist:CanCastTotem( spellID )
 	return true;
 end
 
-function COE_Twist:CastTwistSpell( spellName, spellID )
+function COE_Twist:CastTwistSpell( spellName, spellID, isAuto )
+	if( not spellID or UnitIsDeadOrGhost( "player" ) or SpellIsTargeting() ) then
+		return false;
+	end
+
+	local start, duration = GetSpellCooldown( spellID, BOOKTYPE_SPELL );
+	local onCooldown = (start and duration and (start > 0 or duration > 0));
+
+	if( isAuto and HAS_NP and type( QueueSpellByName ) == "function" ) then
+		-- Nampower v5.0+: queue cleanly if on short GCD or currently casting
+		local castInfo = (type( GetCastInfo ) == "function") and GetCastInfo() or nil;
+		local isCasting = (castInfo and castInfo.spellId and castInfo.spellId ~= 0);
+		if( isCasting or (onCooldown and duration <= 1.5) ) then
+			QueueSpellByName( spellName );
+			return true;
+		end
+	end
+
 	if( not COE_Twist:CanCastTotem( spellID ) ) then
 		return false;
 	end
 	CastSpellByName( spellName );
-	-- If neither Nampower nor SuperWoW is active and COE timers are disabled,
-	-- optimistically advance state so manual /coe twist stays responsive.
-	if( not HAS_NP and not HAS_SWOW and COE_Config and COE_Config:GetSaved( COEOPT_ENABLETIMERS ) == 0 ) then
-		COE_Twist:OnTotemCastConfirmed( spellName );
-	end
 	return true;
 end
 
@@ -320,7 +332,7 @@ function COE_Twist:OnUpdate( elapsed )
 			if( (now - COE_Twist.LastAutoCastAttempt) >= 0.25 ) then
 				local spellName, spellID = COE_Twist:GetNextSpell( true );
 				if( spellName and spellID ) then
-					if( COE_Twist:CastTwistSpell( spellName, spellID ) ) then
+					if( COE_Twist:CastTwistSpell( spellName, spellID, true ) ) then
 						COE_Twist.LastAutoCastAttempt = now;
 					end
 				end

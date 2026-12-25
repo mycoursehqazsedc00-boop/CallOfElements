@@ -60,10 +60,13 @@ function COE_Totem:InitMainFrame()
 	-- register events (using ClassicAPI PLAYER_TOTEM_UPDATE instead of global cast hooks & chat regex)
 	-- -----------------------------------------------------------------------------------------------
 	this:RegisterEvent( "PLAYER_ENTERING_WORLD" );
+	this:RegisterEvent( "SPELLS_CHANGED" );
 	this:RegisterEvent( "LEARNED_SPELL_IN_TAB" );
 	this:RegisterEvent( "PLAYER_TARGET_CHANGED" );
 	this:RegisterEvent( "PLAYER_DEAD" );
 	this:RegisterEvent( "PLAYER_TOTEM_UPDATE" );
+	this:RegisterEvent( "UNIT_AURA" );
+	this:RegisterEvent( "PARTY_MEMBERS_CHANGED" );
 
 end
 
@@ -96,6 +99,12 @@ function COE_Totem:OnMainFrameEvent( event )
 		-- --------------------------------------
 		COE_Totem:UpdateFrameCoordinates();
 		
+	elseif( event == "SPELLS_CHANGED" ) then
+		if( COE.TotemCount == 0 ) then
+			COE_Totem:Rescan();
+			COE_Totem:SyncAllTotemSlots();
+		end
+
 	elseif( event == "LEARNED_SPELL_IN_TAB" ) then
 		-- learned a new spell. rescan totems
 		-- -----------------------------------
@@ -123,6 +132,19 @@ function COE_Totem:OnMainFrameEvent( event )
 		
 	elseif( event == "PLAYER_TOTEM_UPDATE" ) then
 		COE_Totem:OnTotemSlotUpdate( arg1 );
+
+	elseif( event == "UNIT_AURA" ) then
+		if( COE_Config:GetSaved( COEOPT_ADVISOR ) == 1 and
+			(arg1 == "player" or (arg1 and string.sub( arg1, 1, 5 ) == "party")) ) then
+			if( not COE:IsScheduled( "COEAdvise" ) ) then
+				COE:Schedule( "COEAdvise", 0.25, COESched_RunAdvisor );
+			end
+		end
+
+	elseif( event == "PARTY_MEMBERS_CHANGED" ) then
+		if( COE_Config:GetSaved( COEOPT_ADVISOR ) == 1 and not COE:IsScheduled( "COEAdvise" ) ) then
+			COE:Schedule( "COEAdvise", 0.25, COESched_RunAdvisor );
+		end
 	end
 	
 end
@@ -172,12 +194,17 @@ function COE_Totem:ConfigureTotemButtons()
 	-- --------------
 	for i = 1, COE.TotemCount do
 		local totem = COE.TotemData[i];
+		local elem = totem and totem.Element;
+		if( elem and buttons[elem] and COE_DisplayedTotems[totem.SpellName] ) then
 		
 		-- increase button counter
 		-- ------------------------
-		buttons[totem.Element] = buttons[totem.Element] + 1;
+		buttons[elem] = buttons[elem] + 1;
 		
-		local order = COE_DisplayedTotems[totem.SpellName].Order;
+		local order = COE_DisplayedTotems[totem.SpellName].Order or 0;
+		if( order < 1 ) then
+			order = buttons[elem];
+		end
 		local button;		
 
 		--===================================================
@@ -253,7 +280,8 @@ function COE_Totem:ConfigureTotemButtons()
 			elseif( totem == COE.CleansingTotems.Tremor.Totem ) then
 				COE.CleansingTotems.Tremor.Button = button;
 			end
-		end	
+		end
+		end
 	end
 	
 	-- invalidate all frames
@@ -276,6 +304,11 @@ end
 	PURPOSE: Forces an update of all element frames
 -------------------------------------------------------------------]]
 function COE_Totem:UpdateAllFrames()
+
+	if( COE.TotemCount == 0 ) then
+		COE:ScanTotems();
+		COE:InitTotemSets();
+	end
 
 	if( COE_Config:GetSaved( COEOPT_ENABLETOTEMBAR ) == 1 ) then
 		if( COE.TotemsAvailable.Earth > 0 ) then
